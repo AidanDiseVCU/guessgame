@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guess a Number</title>
+  <style>
+    body {
+      font-family: Georgia, "Times New Roman", serif;
+      background: #f2f5f3;
+      color: #1d2b25;
+      margin: 0;
+      padding: 2rem 1rem;
+    }
+    main {
+      max-width: 30rem;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 2px solid #1d2b25;
+      border-radius: 6px;
+      padding: 1.5rem;
+    }
+    h1 { margin-top: 0; font-size: 1.8rem; }
+    #gameNumber { font-weight: bold; margin: 0.25rem 0 1rem; }
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1rem; }
+    label { display: block; margin-bottom: 0.25rem; }
+    input[type="text"] {
+      font-size: 1.1rem;
+      padding: 0.4rem;
+      width: 6rem;
+      border: 2px solid #1d2b25;
+      border-radius: 4px;
+    }
+    button {
+      font-size: 1rem;
+      padding: 0.5rem 0.9rem;
+      border: 2px solid #1d2b25;
+      border-radius: 4px;
+      background: #d9ead9;
+      color: #1d2b25;
+      cursor: pointer;
+    }
+    button:disabled { background: #e6e6e6; color: #888; border-color: #aaa; cursor: not-allowed; }
+    button:focus-visible, input:focus-visible { outline: 3px solid #1a5fb4; outline-offset: 2px; }
+    #messages p { margin: 0.4rem 0; padding: 0.5rem 0.7rem; border-left: 5px solid #1d2b25; background: #f7f7f7; }
+    #messages p.error { border-color: #b3261e; background: #fbe9e7; }
+    #messages p.win { border-color: #1b7f3b; background: #e4f5e8; }
+    #messages p.lose { border-color: #8a5a00; background: #fdf1d8; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Guess a Number</h1>
+    <p>I'm thinking of a number from 1 to 100. You have 5 guesses.</p>
+    <p id="gameNumber">Game number: (press Start Game)</p>
+
+    <div class="row">
+      <button id="startBtn" type="button">Start Game</button>
+      <button id="resetBtn" type="button" disabled>Reset the Game</button>
+    </div>
+
+    <label for="guessInput">Your guess (1-100)</label>
+    <div class="row">
+      <input id="guessInput" type="text" inputmode="numeric" autocomplete="off" disabled>
+      <button id="guessBtn" type="button" disabled>Enter a Guess</button>
+    </div>
+
+    <div id="messages" aria-live="polite"></div>
+  </main>
+
+  <script>
+    // Where the Node program (guessanumber3.js) is running.
+    //  - Testing on your laptop, or the page is served by Node itself: leave as "".
+    //  - Page hosted on the web server, Node on the app server: use the
+    //    app server's public address, e.g. "http://ec2-12-34-56-78.compute-1.amazonaws.com:3000"
+    const API_URL = "http://54.236.90.148:3000";
+
+    const MAX_GUESSES = 5;
+    const startBtn = document.getElementById("startBtn");
+    const resetBtn = document.getElementById("resetBtn");
+    const guessBtn = document.getElementById("guessBtn");
+    const guessInput = document.getElementById("guessInput");
+    const messages = document.getElementById("messages");
+    const gameNumberEl = document.getElementById("gameNumber");
+
+    let gameNumber = null;
+
+    function setButtons(state) {
+      // state: "idle" (before start / after game ends) or "playing"
+      const playing = state === "playing";
+      startBtn.disabled = playing;
+      guessBtn.disabled = !playing;
+      resetBtn.disabled = !playing;
+      guessInput.disabled = !playing;
+      if (playing) guessInput.focus();
+    }
+
+    function showMessage(text, kind) {
+      const p = document.createElement("p");
+      if (kind) p.className = kind;
+      p.textContent = text;
+      messages.appendChild(p);
+    }
+
+    function clearMessages() {
+      messages.innerHTML = "";
+    }
+
+    async function post(path, body) {
+      const response = await fetch(API_URL + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json();
+      return { ok: response.ok, data: data };
+    }
+
+    async function startGame() {
+      clearMessages();
+      gameNumber = Math.floor(Math.random() * 9000) + 1000; // 4-digit game number
+      try {
+        const { ok, data } = await post("/start", { gameNumber: gameNumber });
+        if (!ok) {
+          showMessage(data.error || "Could not start the game.", "error");
+          return;
+        }
+        gameNumberEl.textContent = "Game number: " + gameNumber;
+        guessInput.value = "";
+        setButtons("playing");
+        showMessage("Game started. Enter a number from 1 to 100.");
+      } catch (err) {
+        showMessage("Could not reach the game server. Check that guessanumber3.js is running.", "error");
+      }
+    }
+
+    async function enterGuess() {
+      const text = guessInput.value.trim();
+      const guess = Number(text);
+
+      // Invalid guesses never count toward the five allowed guesses.
+      if (text === "" || !Number.isInteger(guess) || guess < 1 || guess > 100) {
+        showMessage("Invalid guess. Please enter a whole number between 1 and 100.", "error");
+        guessInput.select();
+        return;
+      }
+
+      try {
+        const { ok, data } = await post("/guess", { gameNumber: gameNumber, guess: guess });
+        if (!ok) {
+          showMessage(data.error || "Something went wrong.", "error");
+          return;
+        }
+
+        showMessage(
+          "This is guess number " + data.guessNumber + ". You have " +
+          data.guessesLeft + " " + (data.guessesLeft === 1 ? "guess" : "guesses") + " left."
+        );
+
+        if (data.result === "correct") {
+          showMessage(
+            "Congratulations! You guessed the number " + data.answer + " in " +
+            data.guessNumber + " " + (data.guessNumber === 1 ? "guess" : "guesses") + ".",
+            "win"
+          );
+          setButtons("idle");
+        } else if (data.lost) {
+          showMessage("Sorry, you lost. You used all " + MAX_GUESSES + " guesses.", "lose");
+          showMessage("The number was " + data.answer + ".", "lose");
+          setButtons("idle");
+        } else {
+          showMessage("Your guess of " + guess + " is too " + data.result + ". Try again.");
+          guessInput.value = "";
+          guessInput.focus();
+        }
+      } catch (err) {
+        showMessage("Could not reach the game server. Check that guessanumber3.js is running.", "error");
+      }
+    }
+
+    async function resetGame() {
+      try {
+        await post("/reset", { gameNumber: gameNumber });
+      } catch (err) {
+        // Even if the server can't be reached, still reset the page.
+      }
+      clearMessages();
+      guessInput.value = "";
+      gameNumberEl.textContent = "Game number: (press Start Game)";
+      setButtons("idle");
+      showMessage("The game has been reset. Press Start Game to play again.");
+    }
+
+    startBtn.addEventListener("click", startGame);
+    guessBtn.addEventListener("click", enterGuess);
+    resetBtn.addEventListener("click", resetGame);
+    guessInput.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" && !guessBtn.disabled) enterGuess();
+    });
+
+    setButtons("idle");
+  </script>
+</body>
+</html>
